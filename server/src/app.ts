@@ -52,6 +52,7 @@ import { collapseDoubledV1Prefix } from './middleware/doubled-v1.js';
 import { addMissingV1Prefix } from './middleware/missing-v1.js';
 import { clientContextMiddleware } from './lib/client-context.js';
 import type { Config } from './lib/config.js';
+import { getDb } from './db/index.js';
 import { loadConfig } from './lib/config.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -343,7 +344,31 @@ export function createApp(config?: Config) {
   app.use('/api/compression', requireAuth, compressionRouter);
   app.use('/api/update', requireAuth, updateRouter);
 
-  // Health check — no auth required.
+  // Health check — no auth required. Only reachable on localhost because the
+  // server binds to 127.0.0.1 by default (see BIND_HOST in lib/config.js).
+  // Used by the Android app to check whether the gateway is alive.
+  app.get('/health', (_req, res) => {
+    const uptime = Math.floor(process.uptime());
+    let healthyProviders = 0;
+    try {
+      const db = getDb();
+      const rows = db.prepare(`
+        SELECT COUNT(DISTINCT platform) AS n
+        FROM api_keys
+        WHERE enabled = 1 AND status = 'healthy'
+      `).get() as { n: number };
+      healthyProviders = rows.n ?? 0;
+    } catch {
+      // DB not ready yet — report zero healthy providers rather than 500ing
+      // the probe the Android app relies on.
+    }
+    res.json({
+      status: 'ok',
+      uptime,
+      healthyProviders,
+    });
+  });
+
   app.get('/api/ping', (_req, res) => {
     res.json({ status: 'ok', timestamp: new Date().toISOString() });
   });
