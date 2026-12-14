@@ -1,7 +1,7 @@
 import fs from 'fs';
 import { z } from 'zod';
 import type { Db } from '../db/types.js';
-import { getDb, getSetting } from '../db/index.js';
+import { getDb, getSetting, setSetting } from '../db/index.js';
 import { encrypt } from '../lib/crypto.js';
 import { resolveProvider } from '../providers/index.js';
 import { setCustomWeights, setRoutingStrategy, setKeySelectionStrategy } from './router.js';
@@ -126,6 +126,10 @@ const declarativeConfigSchema = z.object({
   // Premium license key (freellmapi.co). Same minimum as the dashboard's
   // POST /api/premium/key length gate.
   license: z.string().min(8).optional(),
+  // Unified bearer key (freellmapi-...) that clients send on /v1. When set it
+  // overwrites the key generated at first boot, so a headless Android install
+  // can tell the app exactly which key to use. Treat it like a secret.
+  unifiedKey: z.string().min(8).optional(),
   keys: z.array(keySchema).optional(),
   customProviders: z.array(customProviderSchema).optional(),
   models: z.array(modelSchema).optional(),
@@ -156,6 +160,8 @@ export interface DeclarativeConfigResult {
   oidc?: boolean;
   /** True when a `license` entry was handed to background activation. */
   license: boolean;
+  /** True when the `unifiedKey` entry (re)set the unified bearer key. */
+  unifiedKey: boolean;
   keys: number;
   customModels: number;
   models: number;
@@ -548,6 +554,7 @@ export function applyDeclarativeConfig(input: unknown, source = 'inline'): Decla
     source,
     admin: false,
     license: false,
+    unifiedKey: false,
     keys: 0,
     customModels: 0,
     models: 0,
@@ -611,6 +618,10 @@ export function applyDeclarativeConfig(input: unknown, source = 'inline'): Decla
       }
       result.routing = true;
     }
+    if (parsed.data.unifiedKey) {
+      setSetting('unified_api_key', parsed.data.unifiedKey);
+      result.unifiedKey = true;
+    }
   });
   apply();
 
@@ -662,12 +673,24 @@ export async function activateConfiguredLicense(key: string): Promise<void> {
 export function applyDeclarativeConfigFromEnv(): DeclarativeConfigResult {
   const loaded = readConfigFromEnv();
   if (!loaded) {
-    return { applied: false, admin: false, license: false, keys: 0, customModels: 0, models: 0, fallback: 0, routing: false, warnings: [] };
+    return {
+      applied: false,
+      admin: false,
+      license: false,
+      unifiedKey: false,
+      keys: 0,
+      customModels: 0,
+      models: 0,
+      fallback: 0,
+      routing: false,
+      warnings: [],
+    };
   }
   const result = applyDeclarativeConfig(loaded.value, loaded.source);
   console.log(
     `[config] applied ${loaded.source}: ${result.keys} keys, ${result.customModels} custom models, ` +
       `${result.models} model edits, ${result.fallback} fallback rows${result.routing ? ', routing' : ''}` +
+      `${result.unifiedKey ? ', unified key set' : ''}` +
       `${result.admin ? ', admin account created' : ''}${result.license ? ', license activation started' : ''}` +
       `${result.warnings.length > 0 ? `, ${result.warnings.length} entries skipped` : ''}`,
   );

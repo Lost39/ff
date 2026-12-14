@@ -47,6 +47,7 @@ export interface Config {
   requestBodyLimitBytes: number;
   nodeEnv: string;
   serveStaticAssets: boolean;
+  headless: boolean;
   /**
    * Express `trust proxy` setting, parsed from TRUST_PROXY (#1024).
    * - false:        do not trust forwarded headers (default; direct callers
@@ -93,7 +94,12 @@ export function loadConfig(): Config {
     proxyRateLimitRpm: parseRateLimitRpm(),
     requestBodyLimitBytes: parseRequestBodyLimitBytes(),
     nodeEnv: process.env.NODE_ENV ?? 'development',
-    serveStaticAssets: true,
+    // HEADLESS=true runs the gateway with no dashboard/UI (no static assets
+    // served), so it starts faster and uses less RAM/battery — important on a
+    // phone. All /v1 inference endpoints still work; only the React dashboard
+    // is skipped.
+    headless: (process.env.HEADLESS ?? '').trim().toLowerCase() === 'true',
+    serveStaticAssets: (process.env.HEADLESS ?? '').trim().toLowerCase() !== 'true',
     trustProxy: parseTrustProxy(),
     // CSP_UPGRADE_INSECURE_REQUESTS: true|false forces the directive on/off;
     // unset (the default) leaves it on auto — emit only when the request is
