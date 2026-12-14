@@ -78,10 +78,12 @@ export interface Config {
 export function loadConfig(): Config {
   return {
     port: process.env.PORT ?? 3001,
-    // Dual-stack ('::') by default so the dashboard is reachable over both IPv4
-    // and IPv6 (e.g. IPv6-enabled Docker networks — #180). Hosts with IPv6
-    // disabled fall back to IPv4-only below; HOST overrides the default outright.
-    host: process.env.HOST ?? '::',
+    // Bind interface. Defaults to loopback (127.0.0.1) so the gateway is only
+    // reachable from this device — important when running on a phone. Override
+    // with BIND_HOST (or, for backwards compatibility, HOST). Set 0.0.0.0 to
+    // expose to the LAN, understanding the dashboard is then reachable by other
+    // devices and is guarded only by the unified API key.
+    host: process.env.BIND_HOST ?? process.env.HOST ?? '127.0.0.1',
     dbPath: process.env.FREEAPI_DB_PATH?.trim() || null,
     dashboardOrigins: (process.env.DASHBOARD_ORIGINS ?? '')
       .split(',')
