@@ -1,6 +1,9 @@
 import { specialistTask, type SpecialistRow } from './specialist-text.js';
 import { isToolcallDecision } from '../lib/specialist-ids.js';
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import type { Db } from '../db/types.js';
 import { getDb, getSetting, setSetting } from '../db/index.js';
 import { hasProvider } from '../providers/index.js';
@@ -1389,10 +1392,61 @@ let cancelBootTimer: (() => void) | null = null;
 let cancelInterval: (() => void) | null = null;
 let cancelRetryTimer: (() => void) | null = null;
 
+/** Bundled local catalog used instead of the freellmapi.co feed. Edit by hand:
+ *  model id, provider, context window, rate limits. Applied at boot when the
+ *  live catalog sync is disabled (the default in this fork), so the router has
+ *  models to serve with no network call to freellmapi.co. */
+const LOCAL_CATALOG_PATH = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../catalog-local.json',
+);
+
+/** Apply the bundled local catalog to the DB. Returns whether it was applied. */
+export function applyLocalCatalog(db: Db): { applied: boolean; version?: string } {
+  let raw: string;
+  try {
+    raw = fs.readFileSync(LOCAL_CATALOG_PATH, 'utf8');
+  } catch (err) {
+    console.warn(`[catalog-sync] could not read bundled catalog ${LOCAL_CATALOG_PATH}: ${err instanceof Error ? err.message : err}`);
+    return { applied: false };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    console.warn(`[catalog-sync] bundled catalog is not valid JSON: ${err instanceof Error ? err.message : err}`);
+    return { applied: false };
+  }
+  if (!isCatalog(parsed)) {
+    console.warn(`[catalog-sync] bundled catalog has unexpected shape: ${catalogShapeProblems(parsed).join('; ')}`);
+    return { applied: false };
+  }
+  const catalog = parsed as Catalog;
+  if (catalog.version < MIN_CATALOG_VERSION) {
+    console.warn(`[catalog-sync] bundled catalog v${catalog.version} older than baseline ${MIN_CATALOG_VERSION}; skipping`);
+    return { applied: false };
+  }
+  applyCatalog(db, catalog);
+  console.log(`[catalog-sync] applied bundled local catalog v${catalog.version} (${catalog.models.length} models)`);
+  return { applied: true, version: catalog.version };
+}
+
 export function startCatalogSync(scheduler: Scheduler): void {
   if (cancelInterval) return;
-  if (process.env.CATALOG_SYNC_DISABLED === '1') {
-    console.log('[catalog-sync] disabled via CATALOG_SYNC_DISABLED=1');
+  const disabled = process.env.CATALOG_SYNC_DISABLED === '1';
+  const enabled = process.env.CATALOG_SYNC_ENABLED === '1';
+  // In this fork the live freellmapi.co feed is OFF by default: the bundled
+  // local catalog is used instead, so the router starts and routes with no
+  // network call to freellmapi.co. Set CATALOG_SYNC_ENABLED=1 to opt in.
+  if (disabled || !enabled) {
+    console.log(
+      disabled
+        ? '[catalog-sync] disabled via CATALOG_SYNC_DISABLED=1'
+        : '[catalog-sync] disabled (set CATALOG_SYNC_ENABLED=1 to sync from freellmapi.co)',
+    );
+    // Still apply the bundled local catalog so the router has models to serve
+    // without any network call to freellmapi.co.
+    applyLocalCatalog(getDb());
     return;
   }
   reapplyCachedCatalog();

@@ -36,6 +36,7 @@ describe('startCatalogSync / stopCatalogSync', () => {
   });
 
   it('registers a 10-second boot delay and a 12-hour interval', () => {
+    process.env.CATALOG_SYNC_ENABLED = '1';
     const { scheduler, every, after } = makeScheduler();
     startCatalogSync(scheduler);
     expect(after).toHaveLength(1);
